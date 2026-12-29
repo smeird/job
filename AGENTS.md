@@ -32,3 +32,4 @@ Record all subsequent changes to either the feature set or the look-and-feel req
 - Replaced the shared presentation with locally hosted fonts, green and cream surfaces, custom artwork, separate passkey registration and sign-in pages and consistent mobile navigation.
 - Split the HTTP application into feature routers, shared account-scoped storage and server-rendered views. The application checks the session before mounting workspace routers and validates authenticated form and JSON submissions.
 - Merged the cloud PostgreSQL and Nginx deployment with the redesign while retaining Apache and MySQL support. Both deployment paths use the same ownership and session checks.
+- Added in-place OpenAI model refresh and optional sample tests beside each selector. A successful refresh replaces the fallback list, and stale choices must be reviewed before drafting.

@@ -19,6 +19,7 @@ export type IconName =
   | 'arrow-right'
   | 'chevron-right'
   | 'check'
+  | 'refresh'
   | 'search'
   | 'clock'
   | 'filter'
@@ -37,6 +38,7 @@ const ICON_PATHS: Record<IconName, string[]> = {
   'arrow-right': ['M4 12h16m-7-7 7 7-7 7'],
   'chevron-right': ['m9 6 6 6-6 6'],
   check: ['m4 12 5 5L20 6'],
+  refresh: ['M20 5v5h-5M4 19v-5h5', 'M20 10a8 8 0 0 0-15-2M4 14a8 8 0 0 0 15 2'],
   search: ['M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0ZM16 16l5 5'],
   clock: ['M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2'],
   filter: ['M3 6h18M6 12h12M9 18h6'],

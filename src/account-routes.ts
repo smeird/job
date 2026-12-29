@@ -3,16 +3,16 @@ import { contactValues, profileForm, settings } from './account';
 import {
   cachedModelCatalogue,
   availableModels,
+  checkModel,
   modelDiscoveryEnabled,
   modelRefreshMinutes,
-  modelCatalogueIsRecent,
-  saveModelCatalogue,
+  refreshModelCatalogue,
   preferredModel,
 } from './models';
-import { discoverOpenAiModels } from './openai';
 import { page, problem } from './shell';
 import { pool, profileForUser, emailDeliveryConfigured } from './store';
 import type { User } from './types';
+import { countLabel, formatDateTime } from './view';
 
 export const accountRoutes = Router();
 
@@ -66,9 +66,10 @@ accountRoutes.get('/settings', async (request, response) => {
 /** Saves a model preference only when it belongs to the current safe catalogue. */
 accountRoutes.post('/settings/model', async (request, response) => {
   const user = response.locals.user as User;
-  const model = String(request.body.model || '');
+  const model = request.body?.model;
   const models = await availableModels();
-  if (!models.includes(model)) return problem(response, 400, 'Choose an available model.');
+  if (typeof model !== 'string' || !models.includes(model))
+    return problem(response, 400, 'That model is no longer available. Choose another model in Settings.');
   await pool.query(
     'INSERT INTO user_preferences (user_id,ai_model,updated_at) VALUES (?,?,NOW()) ON DUPLICATE KEY UPDATE ai_model=VALUES(ai_model),updated_at=NOW()',
     [user.id, model],
@@ -76,24 +77,57 @@ accountRoutes.post('/settings/model', async (request, response) => {
   response.redirect(303, '/settings?saved=model');
 });
 
-/** Refreshes the shared model catalogue while retaining the previous list on provider failure. */
-accountRoutes.post('/settings/models/refresh', async (_request, response) => {
+/** Update an open selector in place or redirect a regular Settings form back to its feedback. */
+accountRoutes.post('/settings/models/refresh', async (request, response) => {
+  const json = request.accepts(['html', 'json']) === 'json';
   if (!modelDiscoveryEnabled()) {
-    response.redirect('/settings?modelCheck=unavailable');
-    return;
-  }
-  const previous = await cachedModelCatalogue();
-  if (modelCatalogueIsRecent(previous)) {
-    response.redirect('/settings?modelCheck=recent');
-    return;
+    if (json) return response.status(403).json({ message: 'Model discovery is disabled.' });
+    return response.redirect(303, '/settings?modelCheck=unavailable');
   }
   try {
-    const models = await discoverOpenAiModels(process.env.OPENAI_API_KEY || '');
-    if (!models.length) throw new Error('OpenAI returned no compatible text models.');
-    const catalogue = await saveModelCatalogue(models, previous);
-    response.redirect(`/settings?modelCheck=updated&added=${catalogue.newModelIds.length}`);
-  } catch (error) {
-    console.error(`OpenAI model catalogue refresh failed: ${(error as Error).message}`);
-    response.redirect('/settings?modelCheck=error');
+    const { catalogue, recent } = await refreshModelCatalogue();
+    const models = await availableModels(catalogue);
+    // Count only new models that remain selectable after compatibility checks.
+    const newModelIds = catalogue.newModelIds.filter((id) => models.includes(id));
+    if (!json)
+      return response.redirect(
+        303,
+        recent ? '/settings?modelCheck=recent' : `/settings?modelCheck=updated&added=${newModelIds.length}`,
+      );
+    const next = Date.parse(catalogue.checkedAt) + modelRefreshMinutes() * 60000;
+    const wait = Math.max(1, Math.ceil((next - Date.now()) / 60000));
+    response.json({
+      models,
+      newModelIds,
+      recent,
+      checkedAt: formatDateTime(catalogue.checkedAt),
+      message: recent
+        ? `Using the shared list. You can refresh again in ${countLabel(wait, 'minute')}.`
+        : `List refreshed. ${countLabel(models.length, 'model')} available, ${newModelIds.length} new.`,
+    });
+  } catch {
+    if (json)
+      return response
+        .status(502)
+        .json({ message: 'Couldn’t refresh models. Your list is unchanged. Try again later.' });
+    response.redirect(303, '/settings?modelCheck=error');
   }
+});
+
+/** Test exactly one current project model with a fixed sample, without saving a user preference. */
+accountRoutes.post('/settings/models/test', async (request, response) => {
+  if (!modelDiscoveryEnabled()) return response.status(403).json({ message: 'Model testing is disabled.' });
+  const model = request.body?.model;
+  const models = await availableModels();
+  if (typeof model !== 'string' || !models.includes(model))
+    return response
+      .status(400)
+      .json({ message: 'That model is unavailable. Refresh the list and choose another.' });
+  const result = await checkModel(model);
+  const message = {
+    passed: `${model} passed the structured output test.`,
+    unavailable: `OpenAI rejected ${model} for this task. Choose another model.`,
+    inconclusive: `Couldn’t confirm whether ${model} works. Try again later.`,
+  }[result];
+  response.json({ result, message });
 });
