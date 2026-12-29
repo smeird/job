@@ -1,7 +1,7 @@
 import { CAREER_FACT_LABELS, type CareerFactCategory, type CareerKnowledgeRole } from './career';
 import { cvExcerpts, MAX_CV_SELECTION } from './career-workspace';
 import { icon } from './icons';
-import { countLabel, cvName, escapeHtml as html, focusOptions } from './view';
+import { countLabel, cvName, escapeHtml as html, focusOptions, modelTools } from './view';
 import type { CareerRole, CareerFact, CareerFactSource, CareerRoleSource, CareerQuestion, Cv } from './types';
 
 const careerScript = '<script defer src="/assets/career.js"></script>';
@@ -175,6 +175,7 @@ export function careerImport(
   roleId: number,
   models: string,
   message: string,
+  discovery = false,
 ): string {
   const heading = `${back}<div class="page-heading"><div><h1>Import from a CV</h1>
     <p>Choose the experience to keep. You can reuse the same CV for several roles.</p>
@@ -199,11 +200,12 @@ export function careerImport(
   }
   const identity = `<input type="hidden" name="cvId" value="${current.id}">`;
   const automatic = models
-    ? `<details class="panel career-box">
+    ? `<details class="panel career-box"${message ? ' open' : ''}>
     <summary>Import all roles with AI</summary>
     <form method="post" action="/career/import" class="career-form mt-4">${identity}
       <p>Send the selected CV to OpenAI to find roles, supporting quotes and questions. Job Tune checks each fact against the CV and combines duplicates.</p>
-      <label>Extraction model<select class="field" name="model">${models}</select></label>
+      <label>Extraction model<select class="field" name="model" required>${models}</select></label>
+      ${discovery ? modelTools() : ''}
       <button class="button-secondary">Extract all roles</button>
     </form></details>`
     : '';

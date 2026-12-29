@@ -3,7 +3,14 @@ import { RowDataPacket } from './db';
 import nodemailer from 'nodemailer';
 import { cvFrameworkFromInput } from './cv-frameworks';
 import { professionalDocxBuffer, professionalPdfBuffer } from './documents';
-import { cachedModelCatalogue, availableModels, preferredModel } from './models';
+import {
+  cachedModelCatalogue,
+  availableModels,
+  markModelUnavailable,
+  modelDiscoveryEnabled,
+  preferredModel,
+} from './models';
+import { ModelUnavailableError } from './structured-output';
 import { page, problem } from './shell';
 import {
   pool,
@@ -94,6 +101,7 @@ async function tailoringOptions(
     letter: post ? String(request.body.localLetter || '').trim() : parent?.cover_letter_text || '',
     link: Boolean(application && (!post || request.body.replaceApplication === '1')),
     ai: Boolean(process.env.OPENAI_API_KEY),
+    discovery: modelDiscoveryEnabled(),
     models,
     newModels: catalogue?.newModelIds,
     model: model && models.includes(model) ? model : await preferredModel(userId, models),
@@ -134,7 +142,7 @@ async function showTailorForm(request: Request, response: Response, error?: stri
   options.error = error;
   if (application?.tailored_cv_id) {
     options.application = undefined;
-    options.error = 'This application already has a pack. You can still create separate documents here.';
+    options.error ||= 'This application already has a pack. You can still create separate documents here.';
   }
   const input: TailorInput = {
     career: request.path === '/tailor/knowledge' || fields.sourceMode === 'career',
@@ -179,6 +187,8 @@ tailorRoutes.post(['/tailor', '/tailor/knowledge'], async (request, response) =>
     return showTailorForm(request, response, 'The linked documents have changed.', 409);
   }
   const options = await tailoringOptions(user.id, request, application);
+  if (options.ai && (!options.model || options.model !== request.body.model))
+    return showTailorForm(request, response, 'That model is no longer available. Choose another model.', 400);
   const text = await sourceCvText(pool, user.id, input.cvId);
   if (!text) return showTailorForm(request, response, 'Choose an active CV with readable text.', 400);
   if (input.career && !options.ai)
@@ -196,7 +206,16 @@ tailorRoutes.post(['/tailor', '/tailor/knowledge'], async (request, response) =>
       process.env.OPENAI_API_KEY,
     );
     response.redirect(await saveDraft(pool, user.id, input, options, draft, source));
-  } catch {
+  } catch (error) {
+    if (error instanceof ModelUnavailableError) {
+      markModelUnavailable(options.model);
+      return showTailorForm(
+        request,
+        response,
+        'OpenAI rejected that model. Choose another model and try again.',
+        502,
+      );
+    }
     await showTailorForm(
       request,
       response,
@@ -315,7 +334,7 @@ async function revisePack(request: Request, response: Response) {
   }
   const history = await revisionHistoryForOutput(output, user.id);
   const nextVersion = Math.max(...history.map((version) => version.revision_number), 1) + 1;
-  if (post && options.model !== request.body.model) {
+  if (post && (!options.model || options.model !== request.body.model)) {
     options.error = 'That model is no longer available. Choose another model.';
     response.status(400);
   } else if (post) {
@@ -337,8 +356,15 @@ async function revisePack(request: Request, response: Response) {
         process.env.OPENAI_API_KEY,
       );
       return response.redirect(await saveDraft(pool, user.id, input, options, draft, source, output));
-    } catch {
-      options.error = 'We couldn’t create a new version. Your earlier versions are safe. Try again later.';
+    } catch (error) {
+      if (error instanceof ModelUnavailableError) {
+        markModelUnavailable(options.model);
+        options.models = await availableModels();
+        options.model = await preferredModel(user.id, options.models);
+        options.error = 'OpenAI rejected that model. Choose another model and try again.';
+      } else {
+        options.error = 'We couldn’t create a new version. Your earlier versions are safe. Try again later.';
+      }
       response.status(502);
     }
   }

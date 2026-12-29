@@ -132,3 +132,10 @@
  .account-fields, .preferences, .model-form { grid-template-columns: minmax(0,1fr); gap: .8rem; }
  .preferences > a + div { margin-top: 1rem; }
 }
+
+/* Shared model controls remain compact in the narrow tailoring and import panels. */
+.model-tools { grid-column: 1 / -1; display: grid; gap: .2rem; color: rgb(var(--text-muted)); font-size: .82rem; }
+.model-form .model-tools, .career-form .model-tools { margin-top: -.65rem; }
+.model-actions { display: flex; flex-wrap: wrap; column-gap: 1.25rem; }
+.model-actions button { min-height: 2.5rem; }
+.model-tools [role="status"]:not(:empty) { color: rgb(var(--text)); font-weight: 600; margin-top: .3rem; }

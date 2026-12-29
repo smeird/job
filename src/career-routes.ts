@@ -24,7 +24,14 @@ import {
   selectedExcerpts,
 } from './career-workspace';
 import { inTransaction } from './db';
-import { cachedModelCatalogue, availableModels, preferredModel } from './models';
+import {
+  cachedModelCatalogue,
+  availableModels,
+  markModelUnavailable,
+  modelDiscoveryEnabled,
+  preferredModel,
+} from './models';
+import { ModelUnavailableError } from './structured-output';
 import { page, problem } from './shell';
 import { pool, activeCvsForUser } from './store';
 import type {
@@ -222,11 +229,23 @@ careerRoutes.get('/career/import', async (request, response) => {
     options = modelOptions(models, await preferredModel(user.id, models), catalogue?.newModelIds);
   }
   const message =
-    request.query.issue === 'provider' ? 'AI extraction failed. Try again or choose lines below.' : '';
+    request.query.issue === 'model'
+      ? 'OpenAI rejected that model. Choose another model or select lines below.'
+      : request.query.issue === 'provider'
+        ? 'AI extraction failed. Try again or choose lines below.'
+        : '';
   response.send(
     page(
       'Import career facts',
-      careerImport(cvs, source, roles, Number(request.query.roleId), options, message),
+      careerImport(
+        cvs,
+        source,
+        roles,
+        Number(request.query.roleId),
+        options,
+        message,
+        modelDiscoveryEnabled(),
+      ),
       user,
     ),
   );
@@ -274,14 +293,19 @@ careerRoutes.post('/career/import', async (request, response) => {
   if (!process.env.OPENAI_API_KEY)
     return problem(response, 503, 'Automatic extraction is unavailable. Choose CV lines manually.');
   const models = await availableModels();
-  const model = String(request.body.model || '');
-  if (!models.includes(model)) return problem(response, 400, 'Choose an available AI model.');
+  const model = request.body.model;
+  if (typeof model !== 'string' || !models.includes(model))
+    return problem(response, 400, 'Choose an available AI model.');
   const source = await importSource(user.id, Number(request.body.cvId));
   if (!source) return problem(response, 404);
   let roles: ExtractedCareerRole[];
   try {
     roles = await extractCareerProfileWithOpenAi(process.env.OPENAI_API_KEY, model, source.extracted_text);
-  } catch {
+  } catch (error) {
+    if (error instanceof ModelUnavailableError) {
+      markModelUnavailable(model);
+      return response.redirect(`/career/import?cvId=${source.id}&issue=model`);
+    }
     return response.redirect(`/career/import?cvId=${source.id}&issue=provider`);
   }
   const counts = await storeExtractedCareerProfile(user, source, model, roles);

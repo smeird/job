@@ -2,7 +2,16 @@ import { CV_FRAMEWORKS, cvFrameworkFromInput, type CvFramework } from './cv-fram
 import { icon } from './icons';
 import { tailoringControlsFromInput, type TailoringControls } from './tailoring';
 import type { Cv, JobApplication, Tailored } from './types';
-import { countLabel, cvName, escapeHtml, focusOptions, modelOptions, toneOptions, uploadForm } from './view';
+import {
+  countLabel,
+  cvName,
+  escapeHtml,
+  focusOptions,
+  modelOptions,
+  modelTools,
+  toneOptions,
+  uploadForm,
+} from './view';
 
 export type Presentation = {
   controls: TailoringControls;
@@ -14,6 +23,7 @@ export type TailorOptions = {
   ai: boolean;
   models: string[];
   newModels?: string[];
+  discovery?: boolean;
   application?: JobApplication;
   link: boolean;
   letter?: string;
@@ -115,14 +125,15 @@ function presentationFields(options: TailorOptions, revision = false): string {
     <div aria-live="polite" class="tailor-help">
       ${definitions.map(([id, item]) => `<span data-framework="${id}"${id === framework ? '' : ' hidden'}>${escapeHtml(item.description)}</span>`).join('')}
     </div>
-    <details class="tailor-advanced"${revision || options.error ? ' open' : ''}>
+    <details class="tailor-advanced"${revision || options.error || !models.length ? ' open' : ''}>
       <summary>Tone, emphasis &amp; model</summary>
       <label class="tailor-label">Tone<select class="field" name="tone">${toneOptions(controls.tone)}</select></label>
       <label class="tailor-label">Emphasis<select class="field" name="focus">${focusOptions(controls.focus)}</select></label>
       <label class="tailor-label">Writing guidance <span class="font-normal">(optional)</span>
         <textarea class="field" name="tailoringNotes" rows="3" maxlength="500" placeholder="Give mentoring more space if the source supports it.">${escapeHtml(controls.notes)}</textarea>
       </label>
-      <label class="tailor-label">AI model<select class="field" name="model">${modelOptions(models, model, newModels)}</select></label>
+      <label class="tailor-label">AI model<select class="field" name="model" required>${modelOptions(models, model, newModels)}</select></label>
+      ${options.discovery ? modelTools() : ''}
     </details>
     <p class="tailor-help">OpenAI will use your source, advert and <a class="inline-action" href="/profile" target="_blank" rel="noopener">contact details</a> to draft both documents. Check every claim before sending.</p>`;
 }

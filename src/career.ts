@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { openAiResponseText } from './openai';
+import { structuredOutput } from './structured-output';
 
 export type CareerFactCategory = 'achievement' | 'responsibility' | 'project' | 'leadership' | 'commercial' | 'technical' | 'other';
 
@@ -74,11 +74,13 @@ export async function extractCareerProfileWithOpenAi(apiKey: string, model: stri
   const question = { type: 'object', properties: { question: { type: 'string' }, rationale: { type: 'string' } }, required: ['question', 'rationale'], additionalProperties: false };
   const role = { type: 'object', properties: { employerName: { type: 'string' }, jobTitle: { type: 'string' }, location: { type: ['string', 'null'] }, startDateText: { type: ['string', 'null'] }, endDateText: { type: ['string', 'null'] }, isCurrent: { type: 'boolean' }, roleEvidenceQuote: { type: 'string' }, facts: { type: 'array', items: fact }, questions: { type: 'array', items: question } }, required: ['employerName', 'jobTitle', 'location', 'startDateText', 'endDateText', 'isCurrent', 'roleEvidenceQuote', 'facts', 'questions'], additionalProperties: false };
   const schema = { type: 'object', properties: { roles: { type: 'array', items: role } }, required: ['roles'], additionalProperties: false };
-  const response = await fetcher('https://api.openai.com/v1/responses', { method: 'POST', headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(120000), body: JSON.stringify({ model, instructions: 'You extract only directly evidenced career facts. Never invent or infer candidate experience.', input: buildCareerExtractionPrompt(cvText), text: { format: { type: 'json_schema', name: 'job_tune_career_evidence', strict: true, schema } }, max_output_tokens: 12000 }) });
-  if (!response.ok) throw new Error('The AI provider did not accept the career extraction request.');
-  const responseText = openAiResponseText(await response.json());
-  if (!responseText) throw new Error('The AI provider returned no career extraction response.');
-  return validateExtractedCareerProfile(JSON.parse(responseText), cvText);
+  const extracted = await structuredOutput(apiKey, model, {
+    name: 'job_tune_career_evidence',
+    schema,
+    instructions: 'You extract only directly evidenced career facts. Never invent or infer candidate experience.',
+    input: buildCareerExtractionPrompt(cvText),
+  }, fetcher);
+  return validateExtractedCareerProfile(extracted, cvText);
 }
 
 /** Serialises active career facts into the immutable factual source used for one tailoring run. */

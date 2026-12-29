@@ -69,6 +69,7 @@ export function tailoredName(output: Tailored): string {
 
 /** Renders selectable model options and marks models found by the latest refresh. */
 export function modelOptions(models: string[], selected: string, newModelIds: string[] = []): string {
+  if (!models.length) return '<option value="">No models available</option>';
   const newModels = new Set(newModelIds);
   return models
     .map(
@@ -76,6 +77,22 @@ export function modelOptions(models: string[], selected: string, newModelIds: st
         `<option value="${escapeHtml(model)}"${model === selected ? ' selected' : ''}>${newModels.has(model) ? 'New · ' : ''}${escapeHtml(model)}</option>`,
     )
     .join('');
+}
+
+/** Keep discovery separate from form submission, including when the user has unsaved CV changes. */
+export function modelTools(settings?: { checkedAt?: string; minutes: number }): string {
+  const refresh = settings
+    ? 'type="submit" formaction="/settings/models/refresh" formnovalidate'
+    : 'type="button"';
+  return `<div class="model-tools" data-model-tools>
+    <div class="model-actions">
+      <button class="inline-action" ${refresh} data-model-refresh>${icon('refresh')}Refresh models</button>
+      <button class="inline-action" type="button" data-model-test aria-describedby="model-test-info">${icon('check')}Test model</button>
+    </div>
+    ${settings ? `<span><span data-model-checked>${settings.checkedAt ? `Last refreshed ${formatDateTime(settings.checkedAt)}.` : 'Showing configured models.'}</span> You can refresh every ${countLabel(settings.minutes, 'minute')}.</span>` : ''}
+    <span id="model-test-info">Tests use sample text only. OpenAI may charge for the test.</span>
+    <span role="status" aria-atomic="true" data-model-status></span>
+  </div><script src="/assets/models.js" defer></script>`;
 }
 
 /** Renders the closed list of factual emphasis choices for initial and repeated tailoring. */

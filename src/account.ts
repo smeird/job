@@ -1,6 +1,6 @@
 import type { ModelCatalogue, UserProfile } from './types';
 import { icon } from './icons';
-import { countLabel, escapeHtml as html, formatDateTime, modelOptions } from './view';
+import { countLabel, escapeHtml as html, formatDateTime, modelOptions, modelTools } from './view';
 import { passkeyBrowserScript } from './shell';
 
 type Contact = Pick<
@@ -127,17 +127,18 @@ export function settings(prefs: Preferences, query: Record<string, unknown>): st
             : 'AI drafting is off. You can check advert wording, write your own letter and build a CV from your career history.'
         }</p>
         <form action="/settings/model" method="post" class="model-form">
-          <label>Default model${!ai ? ' when AI is available' : ''}<select class="field" name="model">${modelOptions(models, model, catalogue?.newModelIds)}</select></label>
+          <label>Default model${!ai ? ' when AI is available' : ''}<select class="field" name="model" required>${modelOptions(models, model, catalogue?.newModelIds)}</select></label>
           <button class="button-primary">Save model</button>
+          ${discovery ? modelTools({ checkedAt: catalogue?.checkedAt, minutes: prefs.minutes }) : ''}
         </form>
+        ${
+          !ai
+            ? '<p>The server needs an OpenAI API key to refresh or test models.</p>'
+            : !discovery
+              ? '<p>Model discovery is off. Only the configured models are available.</p>'
+              : ''
+        }
       </div>
-      ${
-        discovery
-          ? `<form method="post" action="/settings/models/refresh">
-        <h2>Available models</h2><p>${catalogue ? `Last checked ${html(formatDateTime(catalogue.checkedAt))}. ` : ''}You can refresh the shared list every ${countLabel(prefs.minutes, 'minute')}.</p>
-        <button class="button-secondary mt-4">Check for newer models</button></form>`
-          : ''
-      }
       <div><h2>Document email</h2><p>${
         delivery
           ? 'You can email Word attachments from an application pack after review.'
