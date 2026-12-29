@@ -4,10 +4,12 @@ export type OpenAiModel = { id: string; created: number; shutdownDate?: string }
 /** Screen stable text aliases for strict output without pinning selectors to today's model versions. */
 export function modelSupportsJobTune(id: string): boolean {
   if (id.length > 191 || !/^[a-z0-9]+(?:[.-][a-z0-9]+)*$/.test(id)) return false;
+  // These Pro releases lack structured outputs. Later Pro releases can support the required schema.
+  if (id === 'gpt-5.2-pro' || id === 'gpt-5.4-pro') return false;
   // Strict structured outputs started with GPT-4o. Avoid legacy GPT-4, chat-only and specialised aliases.
   const textFamily = /^(?:gpt-(?:4o|4\.[1-9]\d*|[5-9]|[1-9]\d+)|o(?:[3-9]|[1-9]\d+))(?:[.-]|$)/;
   const specialised =
-    /-(?:audio|realtime|transcribe|tts|speech|image|embedding|moderation|search|instruct|codex|deep-research|computer-use|chat|preview|cyber)(?:-|$)/;
+    /-(?:audio|realtime|transcribe|tts|speech|image|embedding|moderation|search|instruct|codex|deep-research|computer-use|chat|preview|cyber|healthcare)(?:-|$)/;
   return textFamily.test(id) && !specialised.test(id) && !/-\d{4}-\d{2}-\d{2}$/.test(id);
 }
 

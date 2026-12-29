@@ -5,6 +5,7 @@ import { discoverOpenAiModels, modelSupportsJobTune, openAiResponseText } from '
 /** Verifies that discovery keeps stable text aliases and rejects incompatible model types. */
 test('model compatibility filtering', () => {
   assert.equal(modelSupportsJobTune('gpt-5.6-sol'), true);
+  assert.equal(modelSupportsJobTune('gpt-5.5-pro'), true);
   assert.equal(modelSupportsJobTune('o3-mini'), true);
   assert.equal(modelSupportsJobTune('o8-mini'), true);
   for (const id of [
@@ -13,6 +14,9 @@ test('model compatibility filtering', () => {
     'gpt-4-turbo',
     'gpt-4o-audio-preview',
     'gpt-5-chat-latest',
+    'gpt-5.2-pro',
+    'gpt-5.4-pro',
+    'gpt-6.3-astra-healthcare',
     'gpt-6-image',
     'gpt-6.1-codex',
     'gpt-6.2-cyber',
