@@ -59,6 +59,7 @@ test('provider generation accepts only a complete CV, letter and review', async 
   /** Returns a local structured response and inspects the request without contacting a service. */
   const provider: typeof fetch = async (_url, request) => {
     const payload = JSON.parse(String(request?.body));
+    assert.match(payload.instructions, /Job title \| Employer \| Dates/);
     assert.ok(payload.input.includes(source));
     assert.ok(payload.input.includes(input.description));
     assert.match(payload.input, /Profile-led/);

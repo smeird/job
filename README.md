@@ -18,7 +18,7 @@ For upgrades, run `npm run db:migrate` before starting this version. Migration `
 - User-isolated, versioned `.docx` CV uploads; the original file and extracted text are retained separately.
 - Job-description paste, factual AI tailoring, a clear review summary, and separate stored tailored outputs.
 - Immutable re-tailoring revisions with selectable models, researched experience/profile/skills/hybrid CV structures, balanced/management/technical/impact emphasis, professional tone controls, optional presentation guidance, and side-by-side comparison.
-- Editable DOCX and PDF downloads generated from each output using one shared, printer-friendly professional layout with matching hierarchy, typography, spacing, bullets, contact details, and restrained page footers.
+- Word and PDF downloads share the same content and document structure. Editable Word CVs and cover letters use a matching letterhead, clickable contact details and native Word styles.
 - A mobile-ready job application tracker with status, submission age, explicit follow-up dates, job links, notes, and linked source/tailored documents.
 - A searchable application list and timeline with stage filters, direct progress updates and an ordered follow-up queue.
 - A user-scoped career evidence database with roles, categorised facts, CV provenance, missing-detail questions, and manual confirmation controls.
@@ -54,7 +54,9 @@ The whole-career builder links the new version to an active master CV and uses a
 
 Use **Documents → Create master CV** (or the matching Career action) to build a general-purpose CV without a job advert. This deterministic builder includes every active career fact, preserves each fact's wording, and uses the selected emphasis only to order evidence within a role. It creates a normal reusable master-CV version with Word and PDF downloads, saves the exact career and contact snapshots used, and does not require or charge an AI provider.
 
-Generated CVs and cover letters use structured Word and PDF renderers rather than plain-text export. Both formats share the same semantic layout rules. Profile and account contact details appear only when already stored for that user; the renderer does not invent missing details. Run `npm run documents:samples` to create non-personal QA fixtures under ignored `tmp/docs/`.
+Word exports use a single A4 column. CVs separate roles from employers, align dates at the right margin and allow long lists to break between achievements. Letters keep the closing with the signature and omit the footer on the first page. These styles apply to tailored downloads, Word email attachments and newly created master CVs. Uploaded originals and existing master CV files retain their saved formatting.
+
+Both renderers use only the supplied profile and account details. Run `npm run documents:samples` to create non-personal Word and PDF examples under ignored `tmp/docs/`.
 
 Document deletion is recoverable by default: **Move to trash** hides an item without removing its stored file or links. Permanent deletion is available only from Trash and requires typing `DELETE`. A master CV cannot be permanently deleted while any tailored application pack still depends on it.
 

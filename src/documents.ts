@@ -1,4 +1,4 @@
-import { AlignmentType, BorderStyle, Document, Footer, LevelFormat, Packer, PageNumber, Paragraph, TextRun } from 'docx';
+import { renderWordDocument } from './word-document';
 import PDFDocument from 'pdfkit';
 
 const INK = '172033';
@@ -42,18 +42,29 @@ function cleanDocumentText(value: string): string {
 function escapeRegExp(value: string): string { return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
 
 /** Returns the canonical label used to recognise conventional CV section headings. */
-function canonicalHeading(value: string): string { return cleanDocumentText(value).replace(/^#{1,6}\s*/, '').replace(/:$/, '').replace(/[^a-z0-9]+/gi, ' ').trim().toLowerCase(); }
+function canonicalHeading(value: string): string { return cleanDocumentText(value).replace(/^#{1,6}\s*/, '').replace(/:$/, '').replace(/&/g, ' and ').replace(/[^a-z0-9]+/gi, ' ').trim().toLowerCase(); }
+
+// Cover the standard section names used by each of the four CV frameworks.
+const CV_SECTIONS = new Set([
+  'profile', 'professional profile', 'personal profile', 'summary', 'professional summary', 'career summary',
+  'objective', 'experience', 'professional experience', 'work experience', 'earlier experience', 'employment',
+  'employment history', 'career history', 'leadership', 'leadership and delivery', 'skills', 'key skills',
+  'core skills', 'relevant skills', 'core strengths', 'capability groups', 'key competencies', 'areas of expertise',
+  'skills and expertise', 'technical skills', 'core competencies', 'education', 'education and qualifications',
+  'qualifications', 'certifications', 'certificates', 'achievements', 'key achievements', 'selected achievements',
+  'projects', 'selected projects', 'training', 'professional development', 'publications', 'languages',
+  'volunteer experience', 'volunteering', 'interests', 'references', 'additional information',
+]);
 
 /** Identifies conventional CV section headings without guessing that arbitrary short factual lines are headings. */
 function isCvSectionHeading(value: string): boolean {
-  const headings = new Set(['profile', 'professional profile', 'personal profile', 'summary', 'professional summary', 'career summary', 'objective', 'experience', 'professional experience', 'work experience', 'earlier experience', 'employment', 'employment history', 'career history', 'leadership', 'leadership and delivery', 'skills', 'key skills', 'core skills', 'technical skills', 'core competencies', 'education', 'education and qualifications', 'qualifications', 'certifications', 'certificates', 'achievements', 'selected achievements', 'projects', 'selected projects', 'training', 'professional development', 'publications', 'languages', 'volunteer experience', 'volunteering', 'interests', 'references', 'additional information']);
-  return /^#{1,6}\s+/.test(value.trim()) || headings.has(canonicalHeading(value));
+  return /^#{1,6}\s+/.test(value.trim()) || CV_SECTIONS.has(canonicalHeading(value));
 }
 
 /** Identifies likely role, employer, or education lines when their date/delimiter structure is explicit. */
-function isCvSubheading(value: string): boolean {
-  const text = cleanDocumentText(value);
-  return text.length <= 140 && !/[.!?]$/.test(text) && (text.includes('|') || /\b(?:19|20)\d{2}\b/.test(text));
+function isCvSubheading(text: string): boolean {
+  if (text.includes('|')) return text.length <= 700 && !/[!?]$/.test(text);
+  return text.length <= 140 && !/[.!?]$/.test(text) && /\b(?:19|20)\d{2}\b/.test(text);
 }
 
 /** Identifies a plausible name only when no stored profile name is available. */
@@ -63,15 +74,24 @@ function isLikelyName(value: string): boolean {
   return text.length <= 60 && words.length >= 2 && words.length <= 5 && words.every((word) => /^[\p{L}][\p{L}'-]*$/u.test(word)) && !isCvSectionHeading(text);
 }
 
+/** Compare contact details with the compact web addresses printed on a Word letterhead. */
+function headerFact(value: string | null | undefined): string {
+  return cleanDocumentText(value || '').toLowerCase().replace(/https?:\/\/(?:www\.)?/g, '');
+}
+
 /** Returns true when a top-of-document line contains only contact facts already represented in the structured header. */
-function isRepeatedHeaderLine(value: string, profile: ProfessionalDocumentProfile | null | undefined): boolean {
+function isRepeatedHeaderLine(value: string, { profile, kind }: ProfessionalDocumentContext): boolean {
   if (!profile) return false;
-  const name = cleanDocumentText(profile.fullName || '').toLowerCase();
-  const line = cleanDocumentText(value).toLowerCase();
-  if (name && line === name) return true;
-  const facts = [profile.email, profile.phone, profile.addressLine1, profile.addressLine2, profile.city, profile.region, profile.postalCode, profile.country, profile.linkedinUrl, profile.portfolioUrl].map((fact) => cleanDocumentText(fact || '').toLowerCase()).filter((fact) => fact.length >= 3);
+  const name = headerFact(profile.fullName);
+  const line = headerFact(value).replace(/^#{1,6}\s+/, '');
+  const label = kind === 'cv' ? 'curriculum vitae' : 'cover letter';
+  if (name && (line === name || line === name + '\t' + label)) return true;
+  const street = kind === 'cover_letter' ? [profile.addressLine1, profile.addressLine2] : [];
+  const facts = [profile.email, profile.phone, ...street, profile.city, profile.region, profile.postalCode,
+    profile.country, profile.linkedinUrl, profile.portfolioUrl].map(headerFact).filter(Boolean);
   let remainder = line;
   let matched = false;
+  // Match complete, longer details before shorter ones that could occur inside them.
   for (const fact of facts.sort((left, right) => right.length - left.length)) {
     if (!remainder.includes(fact)) continue;
     remainder = remainder.replace(new RegExp(escapeRegExp(fact), 'g'), '');
@@ -82,16 +102,12 @@ function isRepeatedHeaderLine(value: string, profile: ProfessionalDocumentProfil
 }
 
 /** Removes duplicate structured header facts only from the first few source lines. */
-function withoutRepeatedHeader(text: string, profile: ProfessionalDocumentProfile | null | undefined): string[] {
+function withoutRepeatedHeader(text: string, context: ProfessionalDocumentContext): string[] {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
-  let headerOpen = true;
-  return lines.filter((line) => {
-    if (!line.trim()) { headerOpen = false; return true; }
-    if (!headerOpen) return true;
-    if (isRepeatedHeaderLine(line, profile)) return false;
-    headerOpen = false;
-    return true;
-  });
+  // Word text extraction can separate every contact line with an empty paragraph.
+  let start = 0;
+  while (start < lines.length && (!lines[start].trim() || isRepeatedHeaderLine(lines[start], context))) start++;
+  return lines.slice(start);
 }
 
 /** Produces compact, factual contact lines appropriate to the selected document type. */
@@ -113,9 +129,11 @@ function cvBlocks(lines: string[]): ProfessionalDocumentBlock[] {
     if (!trimmed || /^[-_*]{3,}$/.test(trimmed)) continue;
     const bullet = trimmed.match(/^(?:[-*•])\s+(.+)$/);
     if (bullet) { blocks.push({ kind: 'bullet', text: cleanDocumentText(bullet[1]) }); continue; }
-    if (isCvSectionHeading(trimmed)) { blocks.push({ kind: 'section', text: cleanDocumentText(trimmed.replace(/^#{1,6}\s*/, '').replace(/:$/, '')) }); continue; }
-    const text = cleanDocumentText(trimmed);
-    blocks.push({ kind: isCvSubheading(text) ? 'subheading' : 'paragraph', text });
+    const text = cleanDocumentText(trimmed.replace(/^#{1,6}\s+/, ''));
+    // Explicit role fields take precedence over a Markdown heading marker, even for long job titles.
+    if (isCvSubheading(text)) blocks.push({ kind: 'subheading', text });
+    else if (isCvSectionHeading(trimmed)) blocks.push({ kind: 'section', text: text.replace(/:$/, '') });
+    else blocks.push({ kind: 'paragraph', text });
   }
   return blocks;
 }
@@ -125,18 +143,19 @@ function isLetterClosing(value: string): boolean { return /^(?:kind regards|best
 
 /** Parses a cover letter into paragraphs, salutations, closings, and signatures without inventing content. */
 function letterBlocks(lines: string[]): ProfessionalDocumentBlock[] {
-  const paragraphs = lines.join('\n').split(/\n\s*\n/).map((paragraph) => paragraph.split('\n').map(cleanDocumentText).filter(Boolean)).filter((paragraph) => paragraph.length);
+  // A greeting and a sign-off can border body text with just one newline.
   const blocks: ProfessionalDocumentBlock[] = [];
-  for (const paragraphLines of paragraphs) {
-    if (isLetterClosing(paragraphLines[0])) {
-      blocks.push({ kind: 'closing', text: paragraphLines[0] });
-      paragraphLines.slice(1).forEach((line) => blocks.push({ kind: 'signature', text: line }));
-      continue;
+  for (const paragraph of lines.join('\n').split(/\n\s*\n/)) {
+    const group = paragraph.split('\n').map(cleanDocumentText).filter(Boolean);
+    if (!group.length) continue;
+    if (/^dear\b/i.test(group[0])) blocks.push({ kind: 'salutation', text: group.shift()! });
+    const closing = group.findIndex(isLetterClosing);
+    const body = (closing < 0 ? group : group.slice(0, closing)).join(' ');
+    if (body) blocks.push({ kind: blocks.at(-1)?.kind === 'closing' ? 'signature' : 'paragraph', text: body });
+    if (closing >= 0) {
+      blocks.push({ kind: 'closing', text: group[closing] });
+      for (const line of group.slice(closing + 1)) blocks.push({ kind: 'signature', text: line });
     }
-    const text = paragraphLines.join(' ');
-    if (/^dear\b/i.test(text)) blocks.push({ kind: 'salutation', text });
-    else if (blocks.at(-1)?.kind === 'closing') blocks.push({ kind: 'signature', text });
-    else blocks.push({ kind: 'paragraph', text });
   }
   return blocks;
 }
@@ -152,11 +171,15 @@ function formalDate(value: string | Date | null | undefined): string | null {
 /** Builds the single semantic layout consumed by both the Word and PDF renderers. */
 export function buildProfessionalDocumentLayout(text: string, context: ProfessionalDocumentContext): ProfessionalDocumentLayout {
   const profile = context.profile;
-  let lines = withoutRepeatedHeader(text, profile);
+  let lines = withoutRepeatedHeader(text, context);
   let title = cleanDocumentText(profile?.fullName || '');
-  if (!title && context.kind === 'cv') {
-    const firstContentIndex = lines.findIndex((line) => line.trim());
-    if (firstContentIndex >= 0 && isLikelyName(lines[firstContentIndex])) { title = cleanDocumentText(lines[firstContentIndex]); lines = lines.filter((_line, index) => index !== firstContentIndex); }
+  if (!title && context.kind === 'cv' && lines.length) {
+    // Re-imported Word text may carry the document label after the name in the same paragraph.
+    const first = cleanDocumentText(lines[0]).replace(/^#{1,6}\s+/, '').replace(/\tCURRICULUM VITAE$/i, '');
+    if (isLikelyName(first)) {
+      title = first;
+      lines = withoutRepeatedHeader(lines.slice(1).join('\n'), context);
+    }
   }
   if (!title) title = context.kind === 'cv' ? 'Curriculum Vitae' : 'Cover Letter';
   const blocks = context.kind === 'cv' ? cvBlocks(lines) : letterBlocks(lines);
@@ -172,46 +195,9 @@ export function buildProfessionalDocumentLayout(text: string, context: Professio
   return { kind: context.kind, label, title, contactLines: contactLines(profile, context.kind), blocks, footerLabel: `${title} | ${context.kind === 'cv' ? 'CV' : 'Cover letter'}` };
 }
 
-/** Creates the consistent small document footer used in both file formats. */
-function wordFooter(layout: ProfessionalDocumentLayout): Footer {
-  return new Footer({ children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ children: [`${layout.footerLabel} | Page `, PageNumber.CURRENT, ' of ', PageNumber.TOTAL_PAGES], font: 'Arial', size: 15, color: MUTED })] })] });
-}
-
-/** Converts one semantic block into its professionally styled DOCX paragraph. */
-function wordBlock(block: ProfessionalDocumentBlock, kind: 'cv' | 'cover_letter', nextBlock?: ProfessionalDocumentBlock): Paragraph {
-  const common = { widowControl: true, keepLines: true };
-  if (block.kind === 'section') return new Paragraph({ ...common, keepNext: true, spacing: { before: 220, after: 90 }, border: { bottom: { style: BorderStyle.SINGLE, color: RULE, size: 5, space: 2 } }, children: [new TextRun({ text: block.text.toUpperCase(), bold: true, font: 'Arial', size: 20, color: INK, characterSpacing: 18 })] });
-  if (block.kind === 'subheading') return new Paragraph({ ...common, keepNext: true, spacing: { before: 100, after: 35, line: 260 }, children: [new TextRun({ text: block.text, bold: true, font: 'Arial', size: 21, color: INK })] });
-  if (block.kind === 'bullet') return new Paragraph({ ...common, keepNext: nextBlock?.kind === 'bullet', numbering: { reference: 'job-tune-bullets', level: 0 }, spacing: { after: 35, line: 270 }, children: [new TextRun({ text: block.text, font: 'Arial', size: 20, color: INK })] });
-  if (block.kind === 'date') return new Paragraph({ ...common, keepNext: true, spacing: { before: 220, after: 100 }, children: [new TextRun({ text: block.text, font: 'Arial', size: 20, color: INK })] });
-  if (block.kind === 'addressee') return new Paragraph({ ...common, keepNext: true, spacing: { after: 80 }, children: [new TextRun({ text: block.text, bold: true, font: 'Arial', size: 20, color: INK })] });
-  if (block.kind === 'subject') return new Paragraph({ ...common, keepNext: true, spacing: { before: 160, after: 240 }, children: [new TextRun({ text: `Subject: ${block.text}`, bold: true, font: 'Arial', size: 21, color: INK })] });
-  if (block.kind === 'salutation') return new Paragraph({ ...common, keepNext: true, spacing: { after: 180, line: 300 }, children: [new TextRun({ text: block.text, font: 'Arial', size: 21, color: INK })] });
-  if (block.kind === 'closing') return new Paragraph({ ...common, keepNext: true, spacing: { before: 180, after: 120 }, children: [new TextRun({ text: block.text, font: 'Arial', size: 21, color: INK })] });
-  if (block.kind === 'signature') return new Paragraph({ ...common, spacing: { after: 60 }, children: [new TextRun({ text: block.text, bold: true, font: 'Arial', size: 21, color: INK })] });
-  return new Paragraph({ ...common, spacing: { after: kind === 'cv' ? 90 : 180, line: kind === 'cv' ? 276 : 300 }, children: [new TextRun({ text: block.text, font: 'Arial', size: kind === 'cv' ? 20 : 21, color: INK })] });
-}
-
-/** Renders a professional, editable Word document from the shared semantic layout. */
-export async function professionalDocxBuffer(text: string, context: ProfessionalDocumentContext): Promise<Buffer> {
-  const layout = buildProfessionalDocumentLayout(text, context);
-  const children = [
-    new Paragraph({ keepNext: true, spacing: { after: 55 }, children: [new TextRun({ text: layout.label, bold: true, font: 'Arial', size: 16, color: MUTED, characterSpacing: 30 })] }),
-    new Paragraph({ keepNext: true, spacing: { after: 70 }, children: [new TextRun({ text: layout.title, bold: true, font: 'Arial', size: 42, color: INK })] }),
-    ...layout.contactLines.map((line) => new Paragraph({ keepNext: true, spacing: { after: 25, line: 230 }, children: [new TextRun({ text: line, font: 'Arial', size: 18, color: MUTED })] })),
-    new Paragraph({ keepNext: true, spacing: { before: layout.contactLines.length ? 70 : 20, after: 150 }, border: { bottom: { style: BorderStyle.SINGLE, color: RULE, size: 8, space: 1 } }, children: [] }),
-    ...layout.blocks.map((block, index) => wordBlock(block, layout.kind, layout.blocks[index + 1])),
-  ];
-  const document = new Document({
-    title: `${layout.title} - ${layout.kind === 'cv' ? 'CV' : 'Cover letter'}`,
-    creator: 'Job Tune',
-    description: 'Professional application document generated by Job Tune.',
-    features: { updateFields: true },
-    styles: { default: { document: { run: { font: 'Arial', size: 20, color: INK } } } },
-    numbering: { config: [{ reference: 'job-tune-bullets', levels: [{ level: 0, format: LevelFormat.BULLET, text: '-', alignment: AlignmentType.LEFT, style: { paragraph: { indent: { left: 360, hanging: 180 } } } }] }] },
-    sections: [{ properties: { page: { size: { width: 11906, height: 16838 }, margin: { top: 900, right: 1080, bottom: 900, left: 1080, header: 360, footer: 360, gutter: 0 } } }, footers: { default: wordFooter(layout) }, children }],
-  });
-  return Packer.toBuffer(document);
+/** Render fresh Word downloads and email attachments from the same facts used for PDF. */
+export function professionalDocxBuffer(text: string, context: ProfessionalDocumentContext): Promise<Buffer> {
+  return renderWordDocument(buildProfessionalDocumentLayout(text, context), context.profile);
 }
 
 /** Adds a fresh PDF page when the next logical block would otherwise be orphaned. */
