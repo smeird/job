@@ -8,7 +8,7 @@ import {
   type RegistrationResponseJSON,
 } from '@simplewebauthn/server';
 import { Router, NextFunction, Request, Response } from 'express';
-import { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
+import { ResultSetHeader, RowDataPacket } from './db';
 import crypto from 'node:crypto';
 import { passkeys } from './account';
 import { page, signInPage, problem } from './shell';
@@ -96,7 +96,7 @@ async function storeWebAuthnChallenge(
   const token = crypto.randomBytes(32).toString('hex');
   await pool.query('DELETE FROM webauthn_challenges WHERE expires_at < DATE_SUB(NOW(), INTERVAL 1 DAY)');
   await pool.query(
-    'INSERT INTO webauthn_challenges (token_hash,ceremony,challenge,email,user_id,user_handle,request_ip_hash,expires_at) VALUES (?,?,?,?,?,?,?,DATE_ADD(NOW(), INTERVAL 5 MINUTE))',
+    'INSERT INTO webauthn_challenges (token_hash,ceremony,challenge,email,user_id,user_handle,request_ip_hash,expires_at,created_at) VALUES (?,?,?,?,?,?,?,DATE_ADD(NOW(), INTERVAL 5 MINUTE),NOW())',
     [
       authenticationHash('webauthn-token', token),
       ceremony,
@@ -130,7 +130,7 @@ function credentialTransports(value: string | null): AuthenticatorTransportFutur
   }
 }
 
-/** Looks up the authenticated user from the server-side MySQL session. */
+/** Looks up the authenticated user from the server-side session. */
 async function currentUser(request: Request): Promise<User | null> {
   const sessionId = cookie(request, 'job_tune_session');
   if (!sessionId) return null;
@@ -153,11 +153,11 @@ export async function requireUser(request: Request, response: Response, next: Ne
   next();
 }
 
-/** Creates a durable, HTTP-only session token whose authority remains in MySQL. */
+/** Creates a durable, HTTP-only session token whose authority remains in the database. */
 async function startSession(response: Response, userId: number): Promise<void> {
   const id = crypto.randomBytes(32).toString('hex');
   await pool.query(
-    'INSERT INTO sessions (id,user_id,expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 14 DAY))',
+    'INSERT INTO sessions (id,user_id,expires_at,created_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 14 DAY),NOW())',
     [id, userId],
   );
   response.cookie('job_tune_session', id, {
@@ -183,7 +183,7 @@ authRoutes.get(['/login', '/register'], async (request, response) => {
 authRoutes.get('/passkeys', requireUser, async (_request, response) => {
   const user = response.locals.user as User;
   const [keys] = await pool.query<(RowDataPacket & { created_at: Date; last_used_at: Date | null })[]>(
-    'SELECT created_at,last_used_at FROM webauthn_credentials WHERE user_id=? ORDER BY created_at DESC',
+    'SELECT created_at,last_used_at FROM webauthn_credentials WHERE user_id=? ORDER BY (created_at IS NULL),created_at DESC',
     [user.id],
   );
   response.send(page('Passkeys', passkeys(keys), user));
@@ -230,7 +230,7 @@ authRoutes.post('/auth/passkeys/register/options', async (request, response) => 
       transports: credentialTransports(credential.transports),
     }));
   } else {
-    const [existing] = await pool.query<RowDataPacket[]>('SELECT id FROM users WHERE email=?', [email]);
+    const [existing] = await pool.query<RowDataPacket[]>('SELECT id FROM users WHERE LOWER(email)=?', [email]);
     if (existing.length) {
       response.status(409).json({ error: 'This account already exists. Sign in with its passkey.' });
       return;
@@ -303,14 +303,14 @@ authRoutes.post('/auth/passkeys/register/verify', async (request, response) => {
     if (consumed.affectedRows !== 1) throw new Error('Registration challenge was already used.');
     if (!userId) {
       const [created] = await connection.query<ResultSetHeader>(
-        'INSERT INTO users (email,password_hash,webauthn_user_id) VALUES (?,NULL,?)',
+        'INSERT INTO users (email,password_hash,webauthn_user_id,created_at,updated_at) VALUES (?,NULL,?,NOW(),NOW())',
         [challenge.email, challenge.user_handle],
       );
       userId = created.insertId;
     }
     const credential = verification.registrationInfo.credential;
     await connection.query(
-      'INSERT INTO webauthn_credentials (credential_id,user_id,credential_public_key,signature_counter,transports,device_type,backed_up) VALUES (?,?,?,?,?,?,?)',
+      'INSERT INTO webauthn_credentials (credential_id,user_id,credential_public_key,signature_counter,transports,device_type,backed_up,created_at) VALUES (?,?,?,?,?,?,?,NOW())',
       [
         credential.id,
         userId,
@@ -324,6 +324,12 @@ authRoutes.post('/auth/passkeys/register/verify', async (request, response) => {
     await connection.commit();
   } catch (error) {
     await connection.rollback();
+    // Simultaneous registrations can pass the availability check before either one commits.
+    const code = (error as { code?: string }).code;
+    if (code === 'ER_DUP_ENTRY' || code === '23505') {
+      response.status(409).json({ error: 'This email or passkey is already registered. Try signing in.' });
+      return;
+    }
     throw error;
   } finally {
     connection.release();
@@ -365,7 +371,7 @@ authRoutes.post('/auth/passkeys/authenticate/verify', async (request, response) 
   );
   const challenge = challenges[0];
   const credential = credentials[0];
-  if (!challenge || !credential) {
+  if (!challenge || !credential || credential.counter == null) {
     response.status(401).json({ error: 'Passkey authentication failed.' });
     return;
   }

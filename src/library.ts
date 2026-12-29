@@ -44,7 +44,8 @@ function libraryRows(cvs: Cv[], packs: Tailored[]): LibraryRow[] {
     job: pack.job_title,
   }));
   return [...sources, ...results].sort(
-    (a, b) => (b.archived || b.created).getTime() - (a.archived || a.created).getTime() || b.id - a.id,
+    (a, b) =>
+      ((b.archived || b.created)?.getTime() ?? 0) - ((a.archived || a.created)?.getTime() ?? 0) || b.id - a.id,
   );
 }
 

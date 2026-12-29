@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { RowDataPacket } from 'mysql2/promise';
+import { RowDataPacket } from './db';
 import nodemailer from 'nodemailer';
 import { cvFrameworkFromInput } from './cv-frameworks';
 import { professionalDocxBuffer, professionalPdfBuffer } from './documents';
@@ -44,11 +44,15 @@ async function sendApplicationPack(
   includeCoverLetter: boolean,
 ): Promise<void> {
   if (!emailDeliveryConfigured()) throw new Error('SMTP delivery is not configured.');
+  // Support both the original cloud relay's STARTTLS configuration and implicit TLS.
+  const username = process.env.SMTP_USER || process.env.SMTP_USERNAME;
+  const secure = process.env.SMTP_SECURE === 'true';
   const transport = nodemailer.createTransport({
     host: process.env.SMTP_HOST,
     port: Number(process.env.SMTP_PORT || 587),
-    secure: process.env.SMTP_SECURE === 'true',
-    auth: process.env.SMTP_USER ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD } : undefined,
+    secure,
+    requireTLS: !secure && process.env.SMTP_TLS === 'true',
+    auth: username ? { user: username, pass: process.env.SMTP_PASSWORD } : undefined,
   });
   const attachments: Array<{ filename: string; content: Buffer; contentType: string }> = [];
   const baseName = downloadBaseName(tailoredName(output), 'job-tune');
@@ -119,7 +123,9 @@ async function showTailorForm(request: Request, response: Response, error?: stri
     problem(response, 404);
     return;
   }
-  const { facts, roles } = counts[0];
+  // PostgreSQL can return aggregate counts as strings, including the truthy string "0".
+  const facts = Number(counts[0].facts);
+  const roles = Number(counts[0].roles);
   if (!cvs.length) {
     response.status(status).send(page('Tailor your CV', firstCv(application, Boolean(facts)), user));
     return;
@@ -206,7 +212,13 @@ async function outputForUser(id: number, userId: number): Promise<Tailored | nul
     "SELECT t.*,c.original_filename,dm.display_name AS document_name,dm.archived_at FROM tailored_cvs t JOIN cv_documents c ON c.id=t.source_cv_id AND t.user_id=c.user_id LEFT JOIN document_metadata dm ON dm.user_id=t.user_id AND dm.document_type='tailored_cv' AND dm.document_id=t.id WHERE t.id=? AND t.user_id=?",
     [id, userId],
   );
-  return rows[0] || null;
+  const output = rows[0];
+  if (!output) return null;
+  // Older imported packs may predate revision numbers and the source discriminator.
+  output.revision_number ??= 1;
+  output.source_mode ??= 'cv';
+  output.job_description ??= '';
+  return output;
 }
 
 /** Returns every retained revision in the same user-owned comparison group. */
@@ -214,7 +226,12 @@ async function revisionHistoryForOutput(output: Tailored, userId: number): Promi
   const groupKey = revisionGroupKey(output.id, output.revision_group_key);
   const legacyRootId = legacyRevisionRootId(groupKey);
   const [rows] = await pool.query<Tailored[]>(
-    "SELECT t.id,t.revision_number,t.generation_mode,t.model_name,t.tailoring_focus,t.tailoring_tone,t.cv_framework,t.created_at,dm.archived_at FROM tailored_cvs t LEFT JOIN document_metadata dm ON dm.user_id=t.user_id AND dm.document_type='tailored_cv' AND dm.document_id=t.id WHERE t.user_id=? AND (t.revision_group_key=? OR t.id=?) ORDER BY t.revision_number DESC,t.created_at DESC",
+    `SELECT t.id,COALESCE(t.revision_number,1) AS revision_number,t.generation_mode,t.model_name,
+      t.tailoring_focus,t.tailoring_tone,t.cv_framework,t.created_at,dm.archived_at
+     FROM tailored_cvs t
+     LEFT JOIN document_metadata dm ON dm.user_id=t.user_id AND dm.document_type='tailored_cv' AND dm.document_id=t.id
+     WHERE t.user_id=? AND (t.revision_group_key=? OR t.id=?)
+     ORDER BY COALESCE(t.revision_number,1) DESC,(t.created_at IS NULL),t.created_at DESC,t.id DESC`,
     [userId, groupKey, legacyRootId],
   );
   return rows;
@@ -235,7 +252,7 @@ tailorRoutes.get('/tailored/:id', async (request, response) => {
   const [history, [applications], profile] = await Promise.all([
     revisionHistoryForOutput(output, user.id),
     pool.query<JobApplication[]>(
-      'SELECT id,job_title FROM job_applications WHERE user_id=? AND tailored_cv_id=? ORDER BY updated_at DESC',
+      'SELECT id,job_title FROM job_applications WHERE user_id=? AND tailored_cv_id=? ORDER BY (updated_at IS NULL),updated_at DESC,id DESC',
       [user.id, output.id],
     ),
     profileForUser(user.id),
@@ -444,7 +461,7 @@ tailorRoutes.post('/tailored/:id/email', async (request, response) => {
     );
   }
   await pool.query(
-    'INSERT INTO sent_document_emails (user_id,tailored_cv_id,recipient_email,included_cv,included_cover_letter) VALUES (?,?,?,?,?)',
+    'INSERT INTO sent_document_emails (user_id,tailored_cv_id,recipient_email,included_cv,included_cover_letter,created_at) VALUES (?,?,?,?,?,NOW())',
     [user.id, output.id, recipient, includeCv ? 1 : 0, includeCoverLetter ? 1 : 0],
   );
   response.redirect(303, `/tailored/${output.id}?email=sent`);

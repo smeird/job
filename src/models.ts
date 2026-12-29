@@ -1,4 +1,4 @@
-import { RowDataPacket } from 'mysql2/promise';
+import { RowDataPacket } from './db';
 import { type OpenAiModel } from './openai';
 import { pool } from './store';
 import type { ModelCatalogue } from './types';

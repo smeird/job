@@ -1,6 +1,6 @@
 # Job Tune
 
-Job Tune helps people prepare a CV and cover letter for a real job, check the result against their experience, and keep track of the application. It uses server-rendered TypeScript, Express and MySQL behind Apache.
+Job Tune helps people prepare a CV and cover letter for a real job, check the result against their experience, and keep track of the application. It uses server-rendered TypeScript and Express. The cloud deployment uses Nginx and PostgreSQL. Apache with MySQL is also supported.
 
 ## Getting started
 
@@ -14,7 +14,7 @@ For upgrades, run `npm run db:migrate` before starting this version. Migration `
 
 ## What works now
 
-- Phishing-resistant WebAuthn passkeys and server-side MySQL sessions.
+- Phishing-resistant WebAuthn passkeys and server-side database sessions.
 - User-isolated, versioned `.docx` CV uploads; the original file and extracted text are retained separately.
 - Job-description paste, factual AI tailoring, a clear review summary, and separate stored tailored outputs.
 - Immutable re-tailoring revisions with selectable models, researched experience/profile/skills/hybrid CV structures, balanced/management/technical/impact emphasis, professional tone controls, optional presentation guidance, and side-by-side comparison.
@@ -90,7 +90,15 @@ With a key configured, a signed-in user can open **Settings → Check for newer 
 
 ## Document email
 
-Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, and `SMTP_FROM` to allow a signed-in user to send a tailored CV and cover letter as Word attachments. Delivery is capped at 20 messages per user per day and the database records only the recipient, selected document flags, and time—not the email body or attachment content.
+Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, and `SMTP_FROM` to allow a signed-in user to send a tailored CV and cover letter as Word attachments. The cloud relay also accepts `SMTP_USERNAME` and `SMTP_TLS=true` for required STARTTLS. Delivery is capped at 20 messages per user per day and the database records only the recipient, selected document flags, and time—not the email body or attachment content.
+
+## PostgreSQL cloud deployment
+
+The [systemd unit](deploy/job.service) runs the app on loopback behind [Nginx](deploy/job.nginx.conf). Keep credentials in the host’s protected environment file. Use `DB_ENGINE=postgresql` and the appropriate `DB_PORT`. When the engine is omitted, port 5432 selects PostgreSQL and other ports select MySQL.
+
+Run `npm run db:migrate` with a schema owner connection before switching releases. PostgreSQL scripts in `database/postgresql` run in one transaction. The runner recognises the imported migration history through `0011_cv_frameworks.sql` and skips the bootstrap. Migration 0012 adds the optional advert, restores defaults and owner-scoped links for new writes, and advances identity sequences only where imported records require it. The runtime account can stay unprivileged.
+
+Back up the database and retain the previous build. Test and build the new checkout before restarting the job service, then check HTTPS sign-in, static assets and the database connection. No proxy reload is needed for application-only changes.
 
 ## Apache deployment
 

@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
+import { ResultSetHeader, RowDataPacket } from './db';
 import { page, problem } from './shell';
 import {
   pool,

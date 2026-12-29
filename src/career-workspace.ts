@@ -1,4 +1,4 @@
-import type { PoolConnection, ResultSetHeader } from 'mysql2/promise';
+import type { PoolConnection, ResultSetHeader } from './db';
 import { careerFactCategory, careerTextHash, type CareerFactCategory } from './career';
 import type { Cv } from './types';
 import { cvName } from './view';
@@ -46,7 +46,7 @@ export async function createCareerRole(
   const [created] = await connection.query<ResultSetHeader>(
     `INSERT INTO career_roles (user_id,employer_name,job_title,location,start_date_text,end_date_text,is_current,summary,display_order)
      SELECT ?,?,?,?,?,?,?,?,COALESCE(MAX(display_order),0)+1 FROM career_roles WHERE user_id=?`,
-    [userId, role.employer, role.title, role.location, role.start, role.end, role.current, role.summary, userId],
+    [userId, role.employer, role.title, role.location, role.start, role.end, role.current ? 1 : 0, role.summary, userId],
   );
   return created.insertId;
 }

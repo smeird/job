@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
+import { ResultSetHeader, RowDataPacket } from './db';
 import {
   careerFactCategory,
   careerTextHash,
@@ -64,14 +64,19 @@ async function storeExtractedCareerProfile(
     await connection.beginTransaction();
     for (const [index, extracted] of extractedRoles.entries()) {
       roleCount += 1;
+      // Prefer exact dates before undated roles regardless of the database's default NULL sort order.
       const [existing] = await connection.query<RowDataPacket[]>(
-        'SELECT id FROM career_roles WHERE user_id=? AND LOWER(employer_name)=LOWER(?) AND LOWER(job_title)=LOWER(?) AND (start_date_text=? OR start_date_text IS NULL OR ? IS NULL) ORDER BY (start_date_text=?) DESC LIMIT 1',
+        `SELECT id FROM career_roles
+         WHERE user_id=? AND LOWER(employer_name)=LOWER(?) AND LOWER(job_title)=LOWER(?)
+           AND (start_date_text=? OR start_date_text IS NULL OR ?=1)
+         ORDER BY CASE WHEN start_date_text=? THEN 0 WHEN start_date_text IS NULL THEN 1 ELSE 2 END,id
+         LIMIT 1`,
         [
           user.id,
           extracted.employerName,
           extracted.jobTitle,
           extracted.startDateText,
-          extracted.startDateText,
+          extracted.startDateText === null ? 1 : 0,
           extracted.startDateText,
         ],
       );
@@ -109,29 +114,40 @@ async function storeExtractedCareerProfile(
         [user.id, roleId, cv.id, cvName(cv), extracted.roleEvidenceQuote],
       );
       for (const fact of extracted.facts) {
+        // A no-op upsert reports different row counts across drivers. Count only new inserts.
+        const hash = careerTextHash(fact.evidenceQuote);
         const [created] = await connection.query<ResultSetHeader>(
-          'INSERT INTO career_facts (user_id,role_id,category,fact_text,fact_hash,source_type,source_cv_id,source_document_name,source_excerpt,user_confirmed) VALUES (?,?,?,?,?,?,?,?,?,0) ON DUPLICATE KEY UPDATE id=LAST_INSERT_ID(id)',
+          'INSERT IGNORE INTO career_facts (user_id,role_id,category,fact_text,fact_hash,source_type,source_cv_id,source_document_name,source_excerpt,user_confirmed) VALUES (?,?,?,?,?,?,?,?,?,0)',
           [
             user.id,
             roleId,
             fact.category,
             fact.evidenceQuote,
-            careerTextHash(fact.evidenceQuote),
+            hash,
             'cv',
             cv.id,
             cvName(cv),
             fact.evidenceQuote,
           ],
         );
+        let factId = created.insertId;
+        if (!created.affectedRows) {
+          const [duplicates] = await connection.query<RowDataPacket[]>(
+            'SELECT id FROM career_facts WHERE user_id=? AND role_id=? AND fact_hash=? FOR UPDATE',
+            [user.id, roleId, hash],
+          );
+          if (!duplicates.length) throw new Error('Could not save the imported career fact.');
+          factId = Number(duplicates[0].id);
+        }
         await connection.query(
           'INSERT INTO career_fact_sources (user_id,fact_id,source_cv_id,source_document_name,source_excerpt) VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE source_document_name=VALUES(source_document_name),source_excerpt=VALUES(source_excerpt)',
-          [user.id, created.insertId, cv.id, cvName(cv), fact.evidenceQuote],
+          [user.id, factId, cv.id, cvName(cv), fact.evidenceQuote],
         );
         factCount += created.affectedRows === 1 ? 1 : 0;
       }
       for (const question of extracted.questions) {
         const [created] = await connection.query<ResultSetHeader>(
-          'INSERT IGNORE INTO career_questions (user_id,role_id,question_text,rationale,question_hash) VALUES (?,?,?,?,?)',
+          "INSERT IGNORE INTO career_questions (user_id,role_id,question_text,rationale,question_hash,status) VALUES (?,?,?,?,?,'open')",
           [user.id, roleId, question.question, question.rationale || null, careerTextHash(question.question)],
         );
         questionCount += created.affectedRows;
@@ -467,7 +483,7 @@ careerRoutes.post('/career/:id', async (request, response) => {
   const id = Number(request.params.id);
   const [result] = await pool.query<ResultSetHeader>(
     'UPDATE career_roles SET employer_name=?,job_title=?,location=?,start_date_text=?,end_date_text=?,is_current=?,summary=? WHERE id=? AND user_id=?',
-    [role.employer, role.title, role.location, role.start, role.end, role.current, role.summary, id, user.id],
+    [role.employer, role.title, role.location, role.start, role.end, role.current ? 1 : 0, role.summary, id, user.id],
   );
   if (!result.affectedRows) return problem(response, 404);
   response.redirect(`/career/${id}?saved=role`);
@@ -510,7 +526,8 @@ careerRoutes.post('/career/facts/:factId', async (request, response) => {
       await connection.query('DELETE FROM career_fact_sources WHERE fact_id=? AND user_id=?', [fact.id, user.id]);
     });
   } catch (error) {
-    if ((error as { code?: string }).code === 'ER_DUP_ENTRY')
+    const code = (error as { code?: string }).code;
+    if (code === 'ER_DUP_ENTRY' || code === '23505')
       return response.redirect(`/career/${fact.role_id}?saved=duplicate`);
     throw error;
   }

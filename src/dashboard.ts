@@ -1,4 +1,4 @@
-import type { Pool } from 'mysql2/promise';
+import type { Pool } from './db';
 import { nextAction, reminderQueue, reminderText, type HomeJob as Job } from './onboarding';
 import { icon, type IconName } from './icons';
 import type { Cv, JobApplication, Tailored } from './types';
@@ -34,7 +34,7 @@ export async function homeForUser(pool: Pool, userId: number, name?: string | nu
       WHERE t.user_id=? AND d.archived_at IS NULL ORDER BY t.created_at DESC, t.id DESC LIMIT 3`,
       [userId],
     ),
-    pool.query<import('mysql2/promise').RowDataPacket[]>(
+    pool.query<import('./db').RowDataPacket[]>(
       'SELECT COUNT(*) total FROM career_facts WHERE user_id=? AND archived_at IS NULL',
       [userId],
     ),
@@ -108,7 +108,7 @@ export function dashboard(
       url: `/tailored/${pack.id}`,
       symbol: 'layers' as const,
     })),
-  ].sort((a, b) => b.created.getTime() - a.created.getTime());
+  ].sort((a, b) => (b.created?.getTime() ?? 0) - (a.created?.getTime() ?? 0));
   const stages = ['applied', 'interview', 'offer'] as const;
   return (
     header +

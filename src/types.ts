@@ -1,4 +1,4 @@
-import type { RowDataPacket } from 'mysql2/promise';
+import type { RowDataPacket } from './db';
 import type { ApplicationStatus } from './applications';
 import type { CareerFactCategory } from './career';
 import type { CvFramework } from './cv-frameworks';
@@ -24,7 +24,7 @@ export type Tailored = RowDataPacket & {
   id: number;
   tailored_text: string;
   change_summary: string;
-  has_cover_letter?: number;
+  has_cover_letter?: number | boolean | null;
   cover_letter_text: string | null;
   company_name: string | null;
   job_title: string | null;

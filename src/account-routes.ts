@@ -31,11 +31,16 @@ accountRoutes.post('/profile', async (request, response) => {
     return response
       .status(400)
       .send(page('Contact details', profileForm(contact, user.email, false, error), user));
-  await pool.query('INSERT INTO user_profiles SET user_id=?, ? ON DUPLICATE KEY UPDATE ?', [
-    user.id,
-    contact,
-    contact,
-  ]);
+  // contactValues builds the keys from the fixed field list, never from submitted property names.
+  const columns = Object.keys(contact) as Array<keyof typeof contact>;
+  const placeholders = columns.map(() => '?').join(',');
+  const changes = columns.map((column) => `${column}=?`).join(',');
+  const values = columns.map((column) => contact[column]);
+  await pool.query(
+    `INSERT INTO user_profiles (user_id,${columns.join(',')},updated_at) VALUES (?,${placeholders},NOW())
+     ON DUPLICATE KEY UPDATE ${changes},updated_at=NOW()`,
+    [user.id, ...values, ...values],
+  );
   response.redirect(303, '/profile?saved=1');
 });
 
@@ -65,7 +70,7 @@ accountRoutes.post('/settings/model', async (request, response) => {
   const models = await availableModels();
   if (!models.includes(model)) return problem(response, 400, 'Choose an available model.');
   await pool.query(
-    'INSERT INTO user_preferences (user_id,ai_model) VALUES (?,?) ON DUPLICATE KEY UPDATE ai_model=VALUES(ai_model)',
+    'INSERT INTO user_preferences (user_id,ai_model,updated_at) VALUES (?,?,NOW()) ON DUPLICATE KEY UPDATE ai_model=VALUES(ai_model),updated_at=NOW()',
     [user.id, model],
   );
   response.redirect(303, '/settings?saved=model');

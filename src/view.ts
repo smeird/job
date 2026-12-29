@@ -45,7 +45,8 @@ export function formatDate(value: string | Date | null | undefined, input = fals
 }
 
 /** Returns an unambiguous UTC timestamp for site-wide operational checks. */
-export function formatDateTime(value: string | Date): string {
+export function formatDateTime(value: string | Date | null): string {
+  if (!value) return 'Unknown';
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) return 'Unknown';
   return `${new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'UTC' }).format(date)} UTC`;

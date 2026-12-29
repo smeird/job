@@ -107,6 +107,8 @@ app.use((error: Error & { status?: number }, request: Request, response: Respons
 function start(): void {
   webAuthnConfig();
   const port = Number(process.env.PORT || 3000);
-  app.listen({ port, host: process.env.LISTEN_HOST }, () => console.log(`Job Tune listening on port ${port}`));
+  app.listen({ port, host: process.env.LISTEN_HOST || process.env.HOST || '127.0.0.1' }, () =>
+    console.log(`Job Tune listening on port ${port}`),
+  );
 }
 start();

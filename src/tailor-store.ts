@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Pool, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
+import type { Pool, ResultSetHeader, RowDataPacket } from './db';
 import { revisionGroupKey } from './tailoring';
 import type { TailorInput, TailorOptions } from './tailor-form';
 import type { Draft } from './tailor-draft';
@@ -56,37 +56,35 @@ export async function saveDraft(
   try {
     await connection.beginTransaction();
     const group = parent ? revisionGroupKey(parent.id, parent.revision_group_key) : randomUUID();
+    // Serialise revisions started from different parents before locking individual versions.
+    if (parent) await connection.query('SELECT id FROM users WHERE id=? FOR UPDATE', [userId]);
+    // Only lock a stored document. An absent metadata row means it has never been archived.
+    const table = parent ? 'tailored_cvs' : 'cv_documents';
+    const [active] = await connection.query<RowDataPacket[]>(
+      `SELECT d.id FROM ${table} d WHERE d.id=? AND d.user_id=?
+       AND NOT EXISTS (
+         SELECT 1 FROM document_metadata dm
+         WHERE dm.user_id=d.user_id AND dm.document_type=? AND dm.document_id=d.id AND dm.archived_at IS NOT NULL
+       ) FOR UPDATE`,
+      [parent?.id ?? input.cvId, userId, parent ? 'tailored_cv' : 'master_cv'],
+    );
+    if (!active.length) throw new Error('The source document is unavailable.');
     let version = 1;
     if (parent) {
-      const [active] = await connection.query<RowDataPacket[]>(
-        `SELECT t.id FROM tailored_cvs t
-        LEFT JOIN document_metadata dm ON dm.user_id=t.user_id AND dm.document_type='tailored_cv' AND dm.document_id=t.id
-        WHERE t.id=? AND t.user_id=? AND dm.archived_at IS NULL FOR UPDATE`,
-        [parent.id, userId],
-      );
-      if (!active.length) throw new Error('The parent version is unavailable.');
       const [versions] = await connection.query<RowDataPacket[]>(
         `SELECT revision_number FROM tailored_cvs
         WHERE user_id=? AND (revision_group_key=? OR id=?) FOR UPDATE`,
         [userId, group, legacyRevisionRootId(group)],
       );
       version = Math.max(...versions.map((row) => row.revision_number), 1) + 1;
-    } else {
-      const [active] = await connection.query<RowDataPacket[]>(
-        `SELECT c.id FROM cv_documents c
-        LEFT JOIN document_metadata dm ON dm.user_id=c.user_id AND dm.document_type='master_cv' AND dm.document_id=c.id
-        WHERE c.id=? AND c.user_id=? AND dm.archived_at IS NULL FOR UPDATE`,
-        [input.cvId, userId],
-      );
-      if (!active.length) throw new Error('The source CV is unavailable.');
     }
     const { controls, application } = options;
     const [saved] = await connection.query<ResultSetHeader>(
       `INSERT INTO tailored_cvs (
       user_id,source_cv_id,source_mode,career_snapshot,job_description,tailored_text,change_summary,generation_mode,
       company_name,job_title,model_name,cover_letter_text,parent_tailored_cv_id,revision_group_key,revision_number,
-      tailoring_focus,tailoring_tone,cv_framework,tailoring_notes
-    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      tailoring_focus,tailoring_tone,cv_framework,tailoring_notes,created_at
+    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NOW())`,
       [
         userId,
         input.cvId,
@@ -114,7 +112,7 @@ export async function saveDraft(
       // A concurrent tracker edit must never be replaced by a slower generation request.
       const [linked] = await connection.query<ResultSetHeader>(
         `UPDATE job_applications
-        SET tailored_cv_id=?, cv_document_id=?, job_description=COALESCE(job_description,?)
+        SET tailored_cv_id=?, cv_document_id=?, job_description=COALESCE(job_description,?), updated_at=NOW()
         WHERE user_id=? AND id=? AND tailored_cv_id <=> ? AND cv_document_id <=> ?
         AND company_name=? AND job_title=? AND job_description <=> ?`,
         [

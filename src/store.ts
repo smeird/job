@@ -1,4 +1,4 @@
-import { RowDataPacket } from 'mysql2/promise';
+import { RowDataPacket } from './db';
 import { buildCareerKnowledgeText, type CareerKnowledgeRole } from './career';
 import { createDatabasePool } from './db';
 import { type ProfessionalDocumentContext, type ProfessionalDocumentProfile } from './documents';

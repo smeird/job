@@ -1,10 +1,9 @@
 import { Router, Response } from 'express';
 import mammoth from 'mammoth';
 import multer from 'multer';
-import { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { requireCsrf } from './auth';
 import { masterBuilder } from './career-views';
-import { inTransaction } from './db';
+import { inTransaction, type PoolConnection, type ResultSetHeader, type RowDataPacket } from './db';
 import { professionalDocxBuffer, professionalPdfBuffer } from './documents';
 import { library, masterPreview, trash } from './library';
 import { buildMasterCvText, masterCvGenerationSummary } from './master-cv';
@@ -179,6 +178,16 @@ function uploadRetry(response: Response, next: 'tailor' | 'documents', applicati
   );
 }
 
+/** Lock the owner while assigning the next version shared by uploads and generated CVs. */
+async function nextCvVersion(connection: PoolConnection, userId: number): Promise<number> {
+  await connection.query('SELECT id FROM users WHERE id=? FOR UPDATE', [userId]);
+  const [versions] = await connection.query<RowDataPacket[]>(
+    'SELECT COALESCE(MAX(version_number),0)+1 AS next_version FROM cv_documents WHERE user_id=?',
+    [userId],
+  );
+  return Number(versions[0].next_version);
+}
+
 /** Store the exact original and readable source in a locked version, then resume the user's task. */
 libraryRoutes.post('/cvs', upload.single('cv'), requireCsrf, async (request, response) => {
   const user = response.locals.user as User;
@@ -205,21 +214,18 @@ libraryRoutes.post('/cvs', upload.single('cv'), requireCsrf, async (request, res
     );
   const file = request.file;
   const id = await inTransaction(pool, async (connection) => {
-    await connection.query('SELECT id FROM users WHERE id=? FOR UPDATE', [user.id]);
-    const [versions] = await connection.query<RowDataPacket[]>(
-      'SELECT COALESCE(MAX(version_number),0)+1 AS nextVersion FROM cv_documents WHERE user_id=?',
-      [user.id],
-    );
+    const version = await nextCvVersion(connection, user.id);
     const [created] = await connection.query<ResultSetHeader>(
       `INSERT INTO cv_documents
-      (user_id,original_filename,mime_type,original_docx,extracted_text,version_number) VALUES (?,?,?,?,?,?)`,
+      (user_id,original_filename,mime_type,original_docx,extracted_text,version_number,source_mode,created_at)
+      VALUES (?,?,?,?,?,?,'upload',NOW())`,
       [
         user.id,
         file.originalname.slice(0, 255),
         'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
         file.buffer,
         text,
-        versions[0].nextVersion,
+        version,
       ],
     );
     return created.insertId;
@@ -255,14 +261,9 @@ libraryRoutes.post('/cvs/generate', async (request, response) => {
   const summary = masterCvGenerationSummary(knowledge.roles, focus);
   // Allocate the next version and its display name in a single locked transaction.
   const id = await inTransaction(pool, async (connection) => {
-    await connection.query('SELECT id FROM users WHERE id=? FOR UPDATE', [user.id]);
-    const [versions] = await connection.query<RowDataPacket[]>(
-      'SELECT COALESCE(MAX(version_number),0)+1 AS nextVersion FROM cv_documents WHERE user_id=?',
-      [user.id],
-    );
-    const version = Number(versions[0].nextVersion);
+    const version = await nextCvVersion(connection, user.id);
     const [created] = await connection.query<ResultSetHeader>(
-      "INSERT INTO cv_documents (user_id,original_filename,mime_type,original_docx,extracted_text,version_number,source_mode,career_snapshot,generation_focus,generation_summary,profile_snapshot) VALUES (?,?,?,?,?,? ,'career',?,?,?,?)",
+      "INSERT INTO cv_documents (user_id,original_filename,mime_type,original_docx,extracted_text,version_number,source_mode,career_snapshot,generation_focus,generation_summary,profile_snapshot,created_at) VALUES (?,?,?,?,?,?,'career',?,?,?,?,NOW())",
       [
         user.id,
         `job-tune-master-cv-v${version}.docx`,
@@ -277,7 +278,7 @@ libraryRoutes.post('/cvs/generate', async (request, response) => {
       ],
     );
     await connection.query(
-      "INSERT INTO document_metadata (user_id,document_type,document_id,display_name) VALUES (?,'master_cv',?,?)",
+      "INSERT INTO document_metadata (user_id,document_type,document_id,display_name,created_at,updated_at) VALUES (?,'master_cv',?,?,NOW(),NOW())",
       [user.id, created.insertId, documentName],
     );
     return created.insertId;
