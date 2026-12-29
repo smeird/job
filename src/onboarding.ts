@@ -1,57 +1,96 @@
-export interface OnboardingProgress {
-  applicationCount: number;
-  masterCvCount: number;
-  tailoredPackCount: number;
+import { applicationNeedsAttention, daysSinceSubmitted, daysUntilFollowUp, followUpLabel } from './applications';
+import type { JobApplication } from './types';
+import { countLabel } from './view';
+
+export type HomeJob = Pick<
+  JobApplication,
+  'id' | 'job_title' | 'company_name' | 'application_date' | 'status' | 'follow_up_date' | 'tailored_cv_id'
+>;
+type Progress = {
+  jobs: HomeJob[];
+  hasCv: boolean;
+  latestPack?: { id: number; title: string };
+  careerFacts: number;
+};
+
+/** Keep open reminders ordered by urgency, including quiet applications with no explicit date. */
+export function reminderQueue(jobs: HomeJob[], today: Date) {
+  return jobs
+    .filter((job) => !['rejected', 'accepted', 'withdrawn'].includes(job.status))
+    .map((job) => ({
+      job,
+      days:
+        daysUntilFollowUp(job.follow_up_date, today) ??
+        (job.status === 'applied' && job.application_date
+          ? 14 - Number(daysSinceSubmitted(job.application_date, today))
+          : Infinity),
+    }))
+    .filter((row) => Number.isFinite(row.days))
+    .sort((a, b) => a.days - b.days);
 }
 
-export interface OnboardingStep {
-  actionLabel: string;
-  description: string;
-  href: string;
-  status: 'complete' | 'current' | 'upcoming';
-  title: string;
+/** Label an explicit reminder or explain why an unacknowledged application is due. */
+export function reminderText(job: HomeJob, today: Date): string {
+  return (
+    followUpLabel(job.follow_up_date, today) ||
+    `Applied ${daysSinceSubmitted(job.application_date, today)} days ago`
+  );
 }
 
-export interface OnboardingJourney {
-  nextAction: OnboardingStep;
-  steps: OnboardingStep[];
-}
-
-/** Builds the ordered getting-started journey and identifies the user's next useful action. */
-export function onboardingJourney(progress: OnboardingProgress): OnboardingJourney {
-  const hasMasterCv = progress.masterCvCount > 0;
-  const hasTailoredPack = progress.tailoredPackCount > 0;
-  const hasApplication = progress.applicationCount > 0;
-  const currentIndex = !hasMasterCv ? 0 : !hasTailoredPack ? 1 : !hasApplication ? 2 : 3;
-  const definitions = [
-    {
-      actionLabel: 'Upload your CV',
-      description: 'Start with your most complete Word CV. This becomes the factual source Job Tune uses and never shares with other users.',
-      href: '/documents',
-      title: 'Add your master CV',
-    },
-    {
-      actionLabel: 'Create a tailored pack',
-      description: 'Copy the full job advert or job description, then paste it into the tailor form with the company and role title.',
+/** Continue the user's real work, prioritising due follow-ups over preparing a new application. */
+export function nextAction({ jobs, hasCv, latestPack, careerFacts }: Progress, today: Date) {
+  const due = reminderQueue(jobs, today).filter(({ job }) => applicationNeedsAttention(job, today));
+  if (due.length) {
+    const first = due[0].job;
+    return {
+      title: `${countLabel(due.length, 'follow-up')} due`,
+      copy: `${first.company_name} · ${reminderText(first, today)}`,
+      href: due.length === 1 ? `/applications/${first.id}` : '/applications?filter=attention',
+      action: due.length === 1 ? 'Open application' : 'Review follow-ups',
+    };
+  }
+  const job = jobs.find((row) => ['preparing', 'interested'].includes(row.status));
+  if (job) {
+    const copy = `${job.job_title} at ${job.company_name}`;
+    if (job.tailored_cv_id)
+      return {
+        title: 'Ready for review',
+        copy,
+        href: `/applications/${job.id}`,
+        action: 'Open application',
+      };
+    return {
+      title: 'Continue preparing',
+      copy,
+      href: `/tailor?applicationId=${job.id}`,
+      action: hasCv ? 'Prepare documents' : 'Add a CV',
+    };
+  }
+  if (!jobs.length && latestPack)
+    return {
+      title: 'Ready for review',
+      copy: latestPack.title,
+      href: `/tailored/${latestPack.id}`,
+      action: 'Review documents',
+    };
+  if (!hasCv && careerFacts)
+    return {
+      title: 'Build your master CV',
+      copy: `Start with ${countLabel(careerFacts, 'fact')} saved in your career history.`,
+      href: '/cvs/generate',
+      action: 'Preview your CV',
+    };
+  if (!jobs.length)
+    return {
+      title: 'Have a job advert handy?',
+      copy: 'Paste the description to prepare your CV and cover letter.',
       href: '/tailor',
-      title: 'Add the job description',
-    },
-    {
-      actionLabel: 'Review your documents',
-      description: 'Check the change summary and factual accuracy, then download the tailored CV and cover letter in Word or PDF.',
-      href: '/documents',
-      title: 'Review and download',
-    },
-    {
-      actionLabel: 'Open your applications',
-      description: 'Save the opportunity in your tracker, record when you apply, and set a follow-up date so the application stays moving.',
-      href: '/applications',
-      title: 'Track the application',
-    },
-  ] as const;
-  const steps = definitions.map((definition, index): OnboardingStep => ({
-    ...definition,
-    status: index < currentIndex ? 'complete' : index === currentIndex ? 'current' : 'upcoming',
-  }));
-  return { nextAction: steps[currentIndex], steps };
+      action: 'Add the job description',
+    };
+  return {
+    title: 'No follow-ups due',
+    copy: 'See your upcoming reminders and past submissions.',
+    href: '/applications/timeline',
+    action: 'View timeline',
+  };
 }

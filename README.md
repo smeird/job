@@ -1,10 +1,16 @@
 # Job Tune
 
-Fresh TypeScript/MySQL rebuild foundation. Git history and the existing `origin` remote are intentionally retained.
+Job Tune helps people prepare a CV and cover letter for a real job, check the result against their experience, and keep track of the application. It uses server-rendered TypeScript, Express and MySQL behind Apache.
 
-## MVP
+## Getting started
 
-An authenticated user uploads a Word (`.docx`) CV and pastes a job description copied from a website. Job Tune produces an AI-assisted tailored CV that may reorganise or rephrase source material but must not invent experience. The user reviews a clear change summary and downloads a submission-ready PDF and editable Word file.
+- **Have a job in mind?** Open Applications, add the company and title, paste the advert and choose **Save and tailor**. You can upload a Word CV at that point.
+- **Already have a CV?** Upload a `.docx` file of up to 8 MB from Home. You can review the extracted text in Documents before drafting.
+- **Starting from your work history?** Add roles and facts in Career, then create a master CV. You can also import selected lines from existing CVs without AI.
+
+The review page lets you check both documents, compare the source and previous versions, and download PDF or Word files. Home shows applications that need follow-up. The timeline is under Applications.
+
+For upgrades, run `npm run db:migrate` before starting this version. Migration `0012_application_description.sql` adds optional job advert storage. See the [workflow review and verification guide](docs/rebuild-plan.md) for the rationale and browser checks.
 
 ## What works now
 
@@ -14,7 +20,7 @@ An authenticated user uploads a Word (`.docx`) CV and pastes a job description c
 - Immutable re-tailoring revisions with selectable models, researched experience/profile/skills/hybrid CV structures, balanced/management/technical/impact emphasis, professional tone controls, optional presentation guidance, and side-by-side comparison.
 - Editable DOCX and PDF downloads generated from each output using one shared, printer-friendly professional layout with matching hierarchy, typography, spacing, bullets, contact details, and restrained page footers.
 - A mobile-ready job application tracker with status, submission age, explicit follow-up dates, job links, notes, and linked source/tailored documents.
-- A concise, status-coloured application timeline whose entries open dedicated detail pages, plus cautious response guidance and a dashboard attention queue.
+- A searchable application list and timeline with stage filters, direct progress updates and an ordered follow-up queue.
 - A user-scoped career evidence database with roles, categorised facts, CV provenance, missing-detail questions, and manual confirmation controls.
 - One-click master-CV creation without a job advert or AI charge, using every active stored fact verbatim and retaining the exact evidence/contact snapshot.
 - Rich IM/social link previews with a dedicated Job Tune sharing card, product description, favicon, touch icon, and installable-app manifest.
@@ -24,7 +30,7 @@ An authenticated user uploads a Word (`.docx`) CV and pastes a job description c
 - Searchable document management with custom names, recoverable trash, restore, and guarded permanent deletion.
 - A safe no-key local fallback: it preserves the original CV verbatim, identifies matching terms already in it, and labels the output as `local_fallback`.
 
-The AI prompt explicitly treats the uploaded CV as the only factual authority. Review the generated change summary before use; automated text generation cannot replace user review.
+The AI prompt treats the selected CV or saved career history as the factual authority. Check each change against the source before using the documents.
 
 ### CV structures
 
@@ -34,9 +40,9 @@ These options reflect guidance from the [Oxford Careers Service](https://www.car
 
 Frameworks change structure and prominence only. Unsupported optional sections are omitted, and profile-led output cannot invent ambitions, desired progression, or career goals. The selected framework is saved with each immutable revision and can be changed during re-tailoring for direct comparison.
 
-Long-running requests use an indeterminate progress state instead of a fabricated percentage. Users should keep the tab open while the server waits for AI, SMTP, document processing, or provider discovery; submit buttons are temporarily disabled to prevent duplicate work and restored on browser-history navigation.
+Long-running requests use an indeterminate progress state instead of a fabricated percentage. Keep the tab open while the server waits for AI, SMTP, document processing or model discovery. The interface disables repeat submissions and restores the controls on browser-history navigation.
 
-An existing application pack can be re-tailored from its review page, the document library, or a linked tracked application. Every rerun starts again from the original uploaded CV and stored job description—not from an AI-edited draft—then creates a separate retained revision. The selected model, framework, emphasis, tone, optional guidance, change summary, CV, and cover letter are stored with that revision. Starting from a tracked application also offers to update only that application's document link after the new revision succeeds. Revision history supports side-by-side model and presentation comparison without overwriting earlier files.
+An existing application pack can be re-tailored from its review page, the document library, or a linked tracked application. Each run uses the original CV or saved career snapshot and the stored job description. It saves the result as a new version. The selected model, framework, emphasis, tone, optional guidance, change summary, CV, and cover letter are stored with that revision. Starting from a tracked application also offers to update only that application's document link after the new revision succeeds. Revision history supports side-by-side model and presentation comparison without overwriting earlier files.
 
 The application timeline calculates whole calendar days from the recorded submission date. An optional next follow-up date creates a due or overdue reminder; when no date is set, an unanswered application in the `Applied` state joins the attention queue after 14 days. Longer-wait guidance is deliberately phrased as a decision prompt, not a prediction about an employer. Closed applications remain visible but do not generate reminders.
 
@@ -44,7 +50,7 @@ Career evidence is segregated by user and organised into roles, factual excerpts
 
 Use **Career → Manage roles** when different CV imports describe the same employment period differently. A confirmed merge keeps the selected destination role, fills only its missing metadata, moves all distinct facts, CV sources, and questions, and combines exact duplicates. Facts can retain provenance from multiple CV versions. Roles can also be reordered for whole-career generation or permanently deleted after an explicit `DELETE` confirmation. Merge and deletion never alter the immutable evidence snapshots stored with previously generated application packs.
 
-The whole-career builder requires an active master CV as a document-lineage anchor, then builds its factual source from all active career evidence rather than that one file. It saves an immutable `career_snapshot` with the resulting application pack. Re-tailoring a career-built pack uses that same stored snapshot, so later career edits do not silently change an existing revision or undermine model comparisons.
+The whole-career builder links the new version to an active master CV and uses all active career evidence as its factual source. It saves an immutable `career_snapshot` with the resulting application pack. Re-tailoring a career-built pack uses that same stored snapshot, so later career edits do not silently change an existing revision or undermine model comparisons.
 
 Use **Documents → Create master CV** (or the matching Career action) to build a general-purpose CV without a job advert. This deterministic builder includes every active career fact, preserves each fact's wording, and uses the selected emphasis only to order evidence within a role. It creates a normal reusable master-CV version with Word and PDF downloads, saves the exact career and contact snapshots used, and does not require or charge an AI provider.
 
@@ -62,7 +68,7 @@ npm run db:migrate
 npm run dev
 ```
 
-Open `http://localhost:3000`, create an account, and upload a `.docx` CV. Use the same hostname configured in `WEBAUTHN_RP_ID`; `127.0.0.1` and `localhost` are different passkey identities. `npm run check` runs the TypeScript type checker and `npm run build` emits `dist/`.
+To bind the server only to the local machine, set `LISTEN_HOST=127.0.0.1`. Open `http://localhost:3000`, create an account, and upload a `.docx` CV. Use the same hostname configured in `WEBAUTHN_RP_ID`; `127.0.0.1` and `localhost` are different passkey identities. `npm run check` runs the TypeScript type checker and `npm run build` emits `dist/`.
 
 ## Passkey sign-in
 
@@ -80,7 +86,7 @@ When upgrading an account created before passkeys, keep its existing session ope
 
 With a key configured, a signed-in user can open **Settings → Check for newer models**. Job Tune asks OpenAI which models are available to that API project, keeps compatible text-generation aliases, and caches only model identifiers and timestamps in the site-wide settings table. It never sends the key to the browser or stores it in MySQL. Newly discovered models are added to Settings, CV tailoring, career extraction, and whole-career tailoring selectors; audio, image, embedding, realtime, dated snapshot, and other incompatible model types are excluded. The previous valid catalogue stays active if a refresh fails.
 
-`OPENAI_MODEL_DISCOVERY` defaults to `true`; set it to `false` to disable the check. `OPENAI_MODEL_REFRESH_MINUTES` controls the shared refresh cooldown and defaults to five minutes. Tailoring and career extraction use the OpenAI Responses API with strict structured output. Model availability and pricing can differ, so review OpenAI pricing before selecting a newly discovered model. When no API key is present, manual career editing and every other non-AI feature work, including no-advert master-CV creation; single-CV tailoring uses the clearly labelled unchanged-source fallback, while extraction and job-specific whole-career generation remain visibly disabled because a raw evidence snapshot would not be a submission-ready fallback.
+`OPENAI_MODEL_DISCOVERY` defaults to `true`; set it to `false` to disable the check. `OPENAI_MODEL_REFRESH_MINUTES` controls the shared refresh cooldown and defaults to five minutes. Tailoring and career extraction use the OpenAI Responses API with strict structured output. Model availability and pricing can differ, so review OpenAI pricing before selecting a newly discovered model. Without an API key, users can edit their career history and create a master CV. A single-CV check keeps the source wording and lets users write a cover letter or start from a template. Automatic extraction and job-specific whole-career generation require AI. Manual selection of up to 50 CV lines per save remains available.
 
 ## Document email
 
