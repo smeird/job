@@ -26,3 +26,9 @@ Record all subsequent changes to either the feature set or the look-and-feel req
 - Added transactional career-role merging, multi-CV fact provenance, explicit role deletion, and role ordering controls.
 - Added a restrained accessible icon system and no-advert master-CV creation from immutable, user-scoped career evidence.
 - Added rich IM/social link-preview metadata and a document-tuning brand mark used across the header, favicon, touch icon, manifest, and sharing card.
+- Reorganised the workspace around Home, Tailor CV, Applications, Documents and Career. The timeline and follow-up filters live with Applications. Home prioritises due follow-ups, saved roles and existing work.
+- Added optional advert storage to the tracker and linked the first CV upload, tailoring, saved versions and review without re-entering job details.
+- Added source-text inspection, grouped version history, highlighted line differences and editable local cover letters. Manual career import now selects exact lines from a stored CV and archived facts can be restored.
+- Replaced the shared presentation with locally hosted fonts, green and cream surfaces, custom artwork, separate passkey registration and sign-in pages and consistent mobile navigation.
+- Split the HTTP application into feature routers, shared account-scoped storage and server-rendered views. The application checks the session before mounting workspace routers and validates authenticated form and JSON submissions.
+- Merged the cloud PostgreSQL and Nginx deployment with the redesign while retaining Apache and MySQL support. Both deployment paths use the same ownership and session checks.
